@@ -1,0 +1,20 @@
+# Окружение
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Секреты и конфиги
+config.env
+
+# База данных и логи
+compressor.db
+compressor.db-wal
+compressor.db-shm
+*.log
+
+# Старые версии и бэкапы
+old/
+*.old
+*.bak*

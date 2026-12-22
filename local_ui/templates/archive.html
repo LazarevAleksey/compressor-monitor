@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Архив — СГ №3</title>
+<style>
+body { font-family: sans-serif; margin: 20px; }
+.controls { margin-bottom: 16px; }
+select, button { padding: 4px 8px; font-size: 14px; }
+
+.timeline { margin-top: 16px; }
+.row { display: flex; align-items: center; margin-bottom: 6px; }
+.row .label { width: 110px; font-size: 13px; }
+.bar { flex: 1; height: 26px; position: relative; background: #eee; border-radius: 4px; overflow: hidden; }
+.seg { position: absolute; top: 0; height: 100%; }
+.seg.off { background: #e74c3c; }
+.seg.run { background: #f1c40f; }
+.seg.load { background: #2ecc71; }
+.seg:hover { opacity: 0.7; cursor: pointer; }
+
+.axis { display: flex; justify-content: space-between; font-size: 12px; color: #555; margin-left: 110px; margin-top: 4px; }
+
+.legend { display: flex; gap: 16px; font-size: 13px; margin-top: 12px; }
+.legend span { display: inline-flex; align-items: center; gap: 4px; }
+.legend i { width: 14px; height: 14px; display: inline-block; border-radius: 2px; }
+
+.tooltip {
+  position: fixed; background: #333; color: #fff; padding: 6px 10px;
+  border-radius: 4px; font-size: 12px; pointer-events: none; z-index: 999;
+  display: none; white-space: nowrap;
+}
+
+.events { margin-top: 24px; }
+.events table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.events th, .events td { border: 1px solid #ddd; padding: 4px 8px; text-align: left; }
+.events th { background: #f5f5f5; }
+</style>
+</head>
+<body>
+<h1>Архив — СГ №3</h1>
+<p><a href="/">Текущее состояние</a></p>
+
+<div class="controls">
+  Период:
+  <select id="period" onchange="onPeriodChange()">
+    <option value="1">1 день</option>
+    <option value="7">7 дней</option>
+    <option value="30">30 дней</option>
+    <option value="60">60 дней</option>
+    <option value="shift_day">Смена 8–20 (сегодня)</option>
+    <option value="shift_night">Смена 20–8 (прошлая ночь)</option>
+    <option value="custom">Произвольный интервал</option>
+  </select>
+  <span id="custom_range" style="display:none">
+    с <input type="datetime-local" id="dt_from">
+    по <input type="datetime-local" id="dt_to">
+  </span>
+  <button onclick="loadAll()">Показать</button>
+</div>
+
+<div class="legend">
+  <span><i style="background:#e74c3c"></i>Останов</span>
+  <span><i style="background:#f1c40f"></i>Работа без загрузки</span>
+  <span><i style="background:#2ecc71"></i>Загружен</span>
+</div>
+
+<div class="timeline" id="timeline"></div>
+<div class="axis" id="axis"></div>
+
+<div class="events">
+  <h2>Журнал событий</h2>
+  <div class="controls">
+    Компрессор:
+    <select id="comp">
+      <option value="all">Все</option>
+      <option value="1">№1</option><option value="2">№2</option>
+      <option value="3">№3</option><option value="4">№4</option>
+      <option value="5">№5</option><option value="6">№6</option>
+      <option value="7">№7</option><option value="8">№8</option>
+    </select>
+    Событие:
+    <select id="etype">
+      <option value="all">Все</option>
+      <option value="start">Включился</option>
+      <option value="stop">Остановился</option>
+      <option value="load">Перешёл в загрузку</option>
+      <option value="unload">Вышел из загрузки</option>
+    </select>
+    <button onclick="loadEvents()">Обновить</button>
+  </div>
+  <table>
+    <thead><tr><th>Время</th><th>Компр.</th><th>Событие</th></tr></thead>
+    <tbody id="tb"></tbody>
+  </table>
+</div>
+
+<div class="tooltip" id="tip"></div>
+
+<script>
+const EVENT_NAME = {start:'Включился', stop:'Остановился', load:'Перешёл в загрузку', unload:'Вышел из загрузки'};
+const tip = document.getElementById('tip');
+
+function showTip(e, text) {
+  tip.style.display = 'block';
+  tip.style.left = (e.clientX + 10) + 'px';
+  tip.style.top = (e.clientY + 10) + 'px';
+  tip.textContent = text;
+}
+function hideTip() { tip.style.display = 'none'; }
+
+function getPeriodRange() {
+  const p = document.getElementById('period').value;
+  const now = new Date();
+
+  if (p === 'shift_day') {
+    const from = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 8, 0, 0);
+    const to   = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 20, 0, 0);
+    return {start: Math.floor(from.getTime()/1000), end: Math.floor(to.getTime()/1000)};
+  }
+  if (p === 'shift_night') {
+    const to   = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 8, 0, 0);
+    const from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 20, 0, 0);
+    return {start: Math.floor(from.getTime()/1000), end: Math.floor(to.getTime()/1000)};
+  }
+  if (p === 'custom') {
+    const from = document.getElementById('dt_from').value;
+    const to   = document.getElementById('dt_to').value;
+    if (!from || !to) return null;
+    return {
+      start: Math.floor(new Date(from).getTime()/1000),
+      end:   Math.floor(new Date(to).getTime()/1000)
+    };
+  }
+  const days = parseInt(p, 10);
+  const end = Math.floor(now.getTime()/1000);
+  const start = end - days * 86400;
+  return {start, end};
+}
+
+function onPeriodChange() {
+  const p = document.getElementById('period').value;
+  document.getElementById('custom_range').style.display = (p === 'custom') ? 'inline' : 'none';
+}
+
+
+async function loadTimeline() {
+  const rng = getPeriodRange();
+  if (!rng) { alert('Укажите интервал'); return; }
+  const r = await fetch(`/api/timeline?start=${rng.start}&end=${rng.end}`);
+  const d = await r.json();
+  const tl = document.getElementById('timeline');
+  const axis = document.getElementById('axis');
+  tl.innerHTML = '';
+  if (!d.series || d.series.length === 0 || d.end === 0) {
+    tl.textContent = 'Нет данных за период';
+    axis.innerHTML = '';
+    return;
+  }
+  const span = d.end - d.start || 1;
+  d.series.forEach(s => {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const label = document.createElement('div');
+    label.className = 'label';
+    label.textContent = 'Компр. №' + s.comp;
+    const bar = document.createElement('div');
+    bar.className = 'bar';
+    s.segs.forEach(seg => {
+      const [ts, te, st] = seg;
+      const left = (ts - d.start) / span * 100;
+      const width = (te - ts) / span * 100;
+      const div = document.createElement('div');
+      div.className = 'seg ' + st;
+      div.style.left = left + '%';
+      div.style.width = width + '%';
+      const stateName = st === 'load' ? 'Загружен' : (st === 'run' ? 'Работа без загрузки' : 'Останов');
+      div.onmousemove = (e) => {
+        showTip(e, `К${s.comp} | ${stateName} | ${new Date(ts*1000).toLocaleString()} — ${new Date(te*1000).toLocaleString()}`);
+      };
+      div.onmouseleave = hideTip;
+      bar.appendChild(div);
+    });
+    row.appendChild(label);
+    row.appendChild(bar);
+    tl.appendChild(row);
+  });
+  axis.innerHTML = `<span>${new Date(d.start*1000).toLocaleString()}</span>
+                    <span>${new Date(d.end*1000).toLocaleString()}</span>`;
+}
+
+async function loadEvents() {
+  const comp = document.getElementById('comp').value;
+  const etype = document.getElementById('etype').value;
+  const rng = getPeriodRange();
+  if (!rng) { return; }
+  const r = await fetch(`/api/events?comp=${comp}&type=${etype}&start=${rng.start}&end=${rng.end}`);
+  const d = await r.json();
+  const tb = document.getElementById('tb');
+  tb.innerHTML = '';
+  if (d.length === 0) {
+    tb.innerHTML = '<tr><td colspan="3">Нет событий</td></tr>';
+    return;
+  }
+  d.forEach(e => {
+    tb.innerHTML += `<tr>
+      <td>${new Date(e.ts*1000).toLocaleString()}</td>
+      <td>№${e.comp}</td>
+      <td>${EVENT_NAME[e.event] || e.event}</td>
+    </tr>`;
+  });
+}
+
+function loadAll() { loadTimeline(); loadEvents(); }
+loadAll();
+</script>
+</body>
+</html>

@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head><meta charset="utf-8"><title>Текущее состояние</title>
+<style>
+body { font-family: sans-serif; margin: 20px; }
+.cards { display: flex; flex-wrap: wrap; gap: 12px; }
+.card { border: 1px solid #ccc; border-radius: 8px; padding: 12px; width: 180px; }
+.ind { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-right: 6px; }
+.on { background: #2ecc71; } .off { background: #e74c3c; }
+.banner { padding: 10px 14px; border-radius: 6px; margin-bottom: 12px; font-weight: bold; }
+.banner.lost { background: #fdecea; color: #b71c1c; border: 1px solid #f5c6cb; }
+.banner.stale { background: #fff8e1; color: #8d6e00; border: 1px solid #ffe082; }
+.banner.ok { background: #e8f5e9; color: #1b5e20; border: 1px solid #a5d6a7; }
+.refresh-btn { padding: 6px 14px; font-size: 14px; cursor: pointer; }
+.refresh-btn:disabled { opacity: 0.6; cursor: wait; }
+</style>
+</head>
+<body>
+<h1>Текущее состояние — СГ №3</h1>
+<div id="banner" class="banner ok">Загрузка...</div>
+<p>
+  Последнее изменение: <span id="ts">—</span><br>
+  Последний опрос: <span id="poll">—</span><br>
+  <button id="refresh-btn" class="refresh-btn" onclick="refreshNow()">Обновить</button>
+</p>
+<div class="cards" id="cards"></div>
+<p><a href="/archive">Архив</a></p>
+<script>
+let lastData = null;
+
+async function load() {
+  const r = await fetch('/api/current');
+  const d = await r.json();
+  lastData = d;
+
+  const banner = document.getElementById('banner');
+  const tsEl = document.getElementById('ts');
+  const pollEl = document.getElementById('poll');
+  const c = document.getElementById('cards');
+
+  // Баннер: приоритет — потеря связи, затем устаревший опрос
+  if (d.comm_lost) {
+    banner.className = 'banner lost';
+    banner.textContent = 'НЕТ СВЯЗИ С МОДУЛЕМ WP8026ADAM';
+  } else if (d.poll_age_sec === null || d.poll_age_sec === undefined || d.poll_age_sec > 10) {
+    banner.className = 'banner stale';
+    banner.textContent = 'Коллектор не опрашивает модуль (' +
+      (d.poll_age_sec === null || d.poll_age_sec === undefined ? '?' : d.poll_age_sec) + ' с назад)';
+  } else {
+    banner.className = 'banner ok';
+    banner.textContent = 'Связь в норме';
+  }
+
+  // Время последнего изменения состояния (из events)
+  tsEl.textContent = d.ts ? new Date(d.ts * 1000).toLocaleString() : 'нет данных';
+
+  // Время последнего успешного опроса (heartbeat)
+  pollEl.textContent = d.last_poll ? new Date(d.last_poll * 1000).toLocaleString() : 'нет данных';
+
+  // Карточки компрессоров
+  c.innerHTML = '';
+  if (d.comm_lost) {
+    c.innerHTML = '<p style="color:#b71c1c">Состояние компрессоров неизвестно — нет связи с модулем.</p>';
+    return;
+  }
+  d.states.forEach(s => {
+    c.innerHTML += `<div class="card">
+      <b>Компрессор №${s.id}</b><br>
+      <span class="ind ${s.run ? 'on' : 'off'}"></span>Работа<br>
+      <span class="ind ${s.loaded ? 'on' : 'off'}"></span>Загружен
+    </div>`;
+  });
+}
+
+async function refreshNow() {
+  const btn = document.getElementById('refresh-btn');
+  btn.disabled = true;
+  btn.textContent = 'Обновление...';
+  try {
+    await load();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Обновить';
+  }
+}
+
+load();
+setInterval(load, 1500);
+</script>
+</body>
+</html>

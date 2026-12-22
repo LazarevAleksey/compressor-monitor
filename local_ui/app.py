@@ -1,0 +1,198 @@
+import os
+from flask import Flask, render_template, request, jsonify, session
+import sqlite3, hashlib, time
+
+app = Flask(__name__)
+app.secret_key = 'change-me-to-random-string'
+
+DB = '/root/Mon_ku/compressor.db'
+
+USERS = {
+    'admin': hashlib.sha256(b'admin123').hexdigest(),
+    'operator': hashlib.sha256(b'operator123').hexdigest()
+}
+
+def get_db():
+    conn = sqlite3.connect(DB)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+@app.route('/login', methods=['GET', 'POST'])
+def login():
+    if request.method == 'POST':
+        u = request.form['username']
+        p = hashlib.sha256(request.form['password'].encode()).hexdigest()
+        if u in USERS and USERS[u] == p:
+            session['user'] = u
+            session['role'] = 'admin' if u == 'admin' else 'operator'
+            return jsonify({'ok': True})
+        return jsonify({'ok': False}), 401
+    return render_template('login.html')
+
+@app.route('/')
+def index():
+    if 'user' not in session:
+        return render_template('login.html')
+    return render_template('index.html', role=session['role'])
+
+@app.route('/api/current')
+def current():
+    conn = get_db()
+    row = conn.execute("SELECT ts, state FROM events ORDER BY ts DESC LIMIT 1").fetchone()
+    conn.close()
+    if not row:
+        return jsonify({'ts': 0, 'states': [], 'stale': True, 'comm_lost': False, 'last_poll': 0})
+    state = row['state']
+    age = int(time.time()) - row['ts']
+    comm_lost = (state == -1)
+
+    last_poll = 0
+    try:
+        with open('/tmp/collector_heartbeat') as f:
+            last_poll = int(f.read().strip())
+    except Exception:
+        pass
+    poll_age = int(time.time()) - last_poll if last_poll else None
+
+    if comm_lost:
+        states = []
+    else:
+        states = []
+        for i in range(8):
+            run = (state >> (i*2)) & 1
+            loaded = (state >> (i*2+1)) & 1
+            states.append({'id': i+1, 'run': run, 'loaded': loaded})
+        
+    return jsonify({
+        'ts': row['ts'],
+        'age_sec': age,
+        'stale': age > 10,
+        'comm_lost': comm_lost,
+        'last_poll': last_poll,
+        'poll_age_sec': poll_age,
+        'states': states
+    })
+
+@app.route('/archive')
+def archive():
+    if 'user' not in session:
+        return render_template('login.html')
+    return render_template('archive.html')
+
+@app.route('/api/archive')
+def api_archive():
+    comp = int(request.args.get('comp', 1))
+    days = int(request.args.get('days', 7))
+    since = int(time.time()) - days * 86400
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT ts, state FROM events WHERE ts >= ? ORDER BY ts DESC LIMIT 5000",
+        (since,)
+    ).fetchall()
+    conn.close()
+    result = []
+    for r in rows:
+        run = (r['state'] >> ((comp-1)*2)) & 1
+        loaded = (r['state'] >> ((comp-1)*2+1)) & 1
+        result.append({'ts': r['ts'], 'run': run, 'loaded': loaded})
+    return jsonify(result)
+
+@app.route('/api/timeline')
+def api_timeline():
+    start = request.args.get('start', type=int)
+    end = request.args.get('end', type=int)
+    if start is not None and end is not None:
+        since, until = start, end
+    else:
+        days = int(request.args.get('days', 1))
+        since = int(time.time()) - days * 86400
+        until = int(time.time()) + 86400
+
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT ts, state FROM events WHERE ts >= ? AND ts <= ? ORDER BY ts ASC",
+        (since, until)
+    ).fetchall()
+    conn.close()
+    if not rows:
+        return jsonify({'start': 0, 'end': 0, 'series': []})
+
+    t_start = rows[0]['ts']
+    t_end = rows[-1]['ts']
+
+    series = []
+    for c in range(8):
+        segs = []
+        for i in range(len(rows)):
+            ts = rows[i]['ts']
+            st = rows[i]['state']
+            t_next = rows[i+1]['ts'] if i+1 < len(rows) else t_end
+            if st == -1:
+                # разрыв: закрываем предыдущий сегмент на ts (если он был)
+                if segs and segs[-1][1] > ts:
+                    segs[-1][1] = ts
+                continue
+            run = (st >> (c*2)) & 1
+            load = (st >> (c*2+1)) & 1
+            seg_state = 'load' if (run and load) else ('run' if run else 'off')
+            if t_next > ts:
+                if segs and segs[-1][2] == seg_state and segs[-1][1] == ts:
+                    segs[-1][1] = t_next
+                else:
+                    segs.append([ts, t_next, seg_state])
+        series.append({'comp': c+1, 'segs': segs})
+
+    return jsonify({'start': t_start, 'end': t_end, 'series': series})
+
+
+@app.route('/api/events')
+def api_events():
+    comp = request.args.get('comp', 'all')
+    etype = request.args.get('type', 'all')
+    start = request.args.get('start', type=int)
+    end = request.args.get('end', type=int)
+    if start is not None and end is not None:
+        since, until = start, end
+    else:
+        days = int(request.args.get('days', 1))
+        since = int(time.time()) - days * 86400
+        until = int(time.time()) + 86400
+
+    q = "SELECT ts, comp, event FROM comp_events WHERE ts >= ? AND ts <= ?"
+    params = [since, until]
+    if comp != 'all':
+        q += " AND comp = ?"
+        params.append(int(comp))
+    if etype != 'all':
+        q += " AND event = ?"
+        params.append(etype)
+    q += " ORDER BY ts DESC LIMIT 1000"
+
+    conn = get_db()
+    rows = conn.execute(q, params).fetchall()
+    conn.close()
+    return jsonify([{'ts': r['ts'], 'comp': r['comp'], 'event': r['event']} for r in rows])
+
+
+@app.route('/api/state')
+def api_state():
+    conn = sqlite3.connect(DB)
+    row = conn.execute(
+        "SELECT ts, state FROM events ORDER BY ts DESC LIMIT 1"
+    ).fetchone()
+    conn.close()
+    if not row:
+        return jsonify({"error": "no data"}), 404
+    ts, state = row
+    age = int(time.time()) - ts
+    return jsonify({
+        "ts": ts,
+        "age_sec": age,
+        "state": state,
+        "stale": age > 10,        # данные старше 10 с — устарели
+        "comm_lost": state == -1  # маркер потери связи
+    })
+
+
+if __name__ == '__main__':
+    app.run(host='0.0.0.0', port=8080)
