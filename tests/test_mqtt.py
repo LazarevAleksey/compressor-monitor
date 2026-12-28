@@ -38,3 +38,13 @@ def test_publish_snapshot_retain():
     args, kwargs = p.client.publish.call_args
     assert args[0] == 'compressor/sg3/status'
     assert kwargs['retain'] is True
+    
+    
+def test_start_uses_connect_async(monkeypatch):
+    p = MqttPublisher(FakeCfg)
+    called = {}
+    p.client.connect_async = lambda *a, **kw: called.setdefault('connect_async', True)
+    p.client.loop_start = lambda: called.setdefault('loop_start', True)
+    p.start()
+    assert called.get('connect_async') is True
+    assert called.get('loop_start') is True

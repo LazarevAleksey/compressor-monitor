@@ -2,8 +2,10 @@ import json
 import uuid
 import logging
 import threading
+import time
 import paho.mqtt.client as mqtt
 from paho.mqtt.enums import CallbackAPIVersion
+from .modbus import get_run, get_load
 from . import config
 
 log = logging.getLogger('collector.mqtt')
@@ -34,13 +36,14 @@ class MqttPublisher:
     def _on_disconnect(self, client, userdata, flags, reason_code, properties):
         log.warning(f"MQTT отключён: {reason_code}")
         self.connected.clear()
-
+            
     def start(self):
+        self.client.loop_start()
         try:
             self.client.connect(self.cfg.MQTT_HOST, self.cfg.MQTT_PORT, keepalive=60)
-            self.client.loop_start()
         except Exception as e:
             log.error(f"MQTT connect error: {e}")
+    
 
     def publish_event(self, row_id, ts, comp, event):
         if not self.connected.is_set():
@@ -63,12 +66,12 @@ class MqttPublisher:
             return
         comps = [
             {"id": i + 1,
-             "on": bool((state >> (i * 2)) & 1),
-             "loaded": bool((state >> (i * 2 + 1)) & 1)}
+             "on": bool(get_run(state, i)),
+             "loaded": bool(get_load(state, i))}
             for i in range(8)
         ]
         payload = json.dumps({
-            "ts": int(__import__('time').time()),
+            "ts": int(time.time()),
             "sg": self.cfg.SG_ID,
             "compressors": comps
         }, ensure_ascii=False)
@@ -79,7 +82,8 @@ class MqttPublisher:
         if not self.connected.is_set():
             return
         payload = json.dumps({
-            "ts": int(__import__('time').time()),
+            # "ts": int(__import__('time').time()),
+            "ts": int(time.time()),
             "sg": self.cfg.SG_ID,
             "status": status
         }, ensure_ascii=False)

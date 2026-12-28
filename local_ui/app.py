@@ -12,10 +12,19 @@ USERS = {
     'operator': hashlib.sha256(b'operator123').hexdigest()
 }
 
+def _run(state, i):
+    return (state >> i) & 1
+
+
+def _load(state, i):
+    return (state >> (8 + i)) & 1
+
+
 def get_db():
     conn = sqlite3.connect(DB)
     conn.row_factory = sqlite3.Row
     return conn
+
 
 @app.route('/login', methods=['GET', 'POST'])
 def login():
@@ -59,9 +68,12 @@ def current():
     else:
         states = []
         for i in range(8):
-            run = (state >> (i*2)) & 1
-            loaded = (state >> (i*2+1)) & 1
-            states.append({'id': i+1, 'run': run, 'loaded': loaded})
+            run = _run(state, i)
+            loaded = _load(state, i)
+            states.append({
+                'id': i + 1, 'run': run, 'loaded': loaded,
+                'fault': (run == 0 and loaded == 1)
+            })
         
     return jsonify({
         'ts': row['ts'],
@@ -92,8 +104,8 @@ def api_archive():
     conn.close()
     result = []
     for r in rows:
-        run = (r['state'] >> ((comp-1)*2)) & 1
-        loaded = (r['state'] >> ((comp-1)*2+1)) & 1
+        run = _run(r['state'], comp - 1)
+        loaded = _load(r['state'], comp - 1)
         result.append({'ts': r['ts'], 'run': run, 'loaded': loaded})
     return jsonify(result)
 
@@ -132,16 +144,18 @@ def api_timeline():
                 if segs and segs[-1][1] > ts:
                     segs[-1][1] = ts
                 continue
-            run = (st >> (c*2)) & 1
-            load = (st >> (c*2+1)) & 1
-            seg_state = 'load' if (run and load) else ('run' if run else 'off')
+            run = _run(st, c)
+            load = _load(st, c)
+            if run == 0 and load == 1:
+                seg_state = 'fault'
+            else:
+                seg_state = 'load' if (run and load) else ('run' if run else 'off')
             if t_next > ts:
                 if segs and segs[-1][2] == seg_state and segs[-1][1] == ts:
                     segs[-1][1] = t_next
                 else:
                     segs.append([ts, t_next, seg_state])
         series.append({'comp': c+1, 'segs': segs})
-
     return jsonify({'start': t_start, 'end': t_end, 'series': series})
 
 
@@ -193,6 +207,66 @@ def api_state():
         "comm_lost": state == -1  # маркер потери связи
     })
 
+
+@app.route('/api/summary')
+def api_summary():
+    start = request.args.get('start', type=int)
+    end = request.args.get('end', type=int)
+    if start is not None and end is not None:
+        since, until = start, end
+    else:
+        days = int(request.args.get('days', 1))
+        since = int(time.time()) - days * 86400
+        until = int(time.time()) + 86400
+
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT ts, state FROM events WHERE ts >= ? AND ts <= ? ORDER BY ts ASC",
+        (since, until)
+    ).fetchall()
+    conn.close()
+    if not rows:
+        return jsonify({'period_sec': 0, 'items': []})
+
+    if start is not None and end is not None:
+        t_start, t_end = start, end
+    else:
+        t_start, t_end = rows[0]['ts'], rows[-1]['ts']
+
+    period = t_end - t_start
+    items = []
+    for c in range(8):
+        acc = {'off': 0, 'run': 0, 'load': 0, 'fault': 0}
+        for i in range(len(rows)):
+            ts = rows[i]['ts']
+            st = rows[i]['state']
+            t_next = rows[i+1]['ts'] if i+1 < len(rows) else t_end
+            if st == -1:
+                continue
+            dur = t_next - ts
+            if dur <= 0:
+                continue
+            run = _run(st, c)
+            load = _load(st, c)
+            if run == 0 and load == 1:
+                acc['fault'] += dur
+            elif run and load:
+                acc['load'] += dur
+            elif run:
+                acc['run'] += dur
+            else:
+                acc['off'] += dur
+
+        working = acc['run'] + acc['load']
+        load_factor = round(acc['load'] / working * 100, 1) if working > 0 else 0.0
+        items.append({'comp': c + 1, **acc, 'load_factor': load_factor})
+
+    return jsonify({
+        'period_sec': period,
+        'start': t_start,
+        'end': t_end,
+        'items': items
+    })
 
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=8080)

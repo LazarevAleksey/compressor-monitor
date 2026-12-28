@@ -53,9 +53,9 @@ def client_with_data(tmp_path, monkeypatch):
         event TEXT, sent INTEGER DEFAULT 0)''')
     # 3 события состояния: t=1000 (комп1 вкл), t=2000 (комп1 выкл), t=3000 (комп1 вкл+загружен)
     conn.executemany("INSERT INTO events (ts, state) VALUES (?, ?)", [
-        (1000, 1),        # комп1 run
-        (2000, 0),        # всё выкл
-        (3000, 3),        # комп1 run+load
+        (1000, 1),              # компр.1 run (бит0)
+        (2000, 0),              # всё выкл
+        (3000, 1 | (1 << 8)),   # компр.1 run + load (бит0 + бит8)
     ])
     conn.executemany(
         "INSERT INTO comp_events (ts, comp, event, sent) VALUES (?, ?, ?, 0)",
@@ -125,3 +125,26 @@ def test_api_timeline_comm_lost_skipped(client_with_data):
     # сегмент [2000,3000,'off'] должен быть разбит на [2000,2500,'off'] и [2500..?]
     # или пропущен — зависит от реализации
     assert all(seg[2] != 'load' or seg[0] < 2500 for seg in comp1['segs'])
+    
+    
+def test_api_summary(client_with_data):
+    r = client_with_data.get('/api/summary?start=1000&end=3000')
+    assert r.status_code == 200
+    d = r.get_json()
+    assert d['period_sec'] == 2000
+    it1 = d['items'][0]  # компр.1
+    # 1000-2000: run (1000s); 2000-3000: off (1000s); на 3000 — run+load нулевой длины
+    assert it1['run'] == 1000
+    assert it1['off'] == 1000
+    assert it1['load'] == 0
+    assert it1['fault'] == 0
+    
+def test_api_summary_load_factor(client_with_data):
+    r = client_with_data.get('/api/summary?start=1000&end=3000')
+    d = r.get_json()
+    it1 = d['items'][0]
+    # run=1000, load=0 (на 3000 — run+load нулевой длины) → working=1000 → load_factor=0.0
+    assert it1['load_factor'] == 0.0
+
+    # отдельный тест: load только
+    # (можно добавить данные с state = 1<<8 на весь период)
