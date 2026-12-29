@@ -65,16 +65,29 @@ async function load() {
     c.innerHTML = '<p style="color:#b71c1c">Состояние компрессоров неизвестно — нет связи с модулем.</p>';
     return;
   }
+
+  function fmtDur(sec) {
+    if (sec === null || sec === undefined) return '—';
+    sec = Math.round(sec);
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
+  }
+
   d.states.forEach(s => {
-    const lastStart = s.last_start
-      ? new Date(s.last_start * 1000).toLocaleString()
-      : '—';
+    const lastStart = s.last_start ? new Date(s.last_start * 1000).toLocaleString() : '—';
+    const lastStop = s.last_stop ? new Date(s.last_stop * 1000).toLocaleString() : '—';
+    const durLine = s.run === 1
+      ? `<br><small>Работает: ${fmtDur(s.run_sec)}</small>`
+      : `<br><small>Остановлен: ${fmtDur(s.stop_sec)}</small>`;
     c.innerHTML += `<div class="card">
       <b>Компрессор №${s.id}</b><br>
       <span class="ind ${s.run ? 'on' : 'off'}"></span>Работа<br>
       <span class="ind ${s.loaded ? (s.fault ? 'fault' : 'on') : 'off'}"></span>Загружен
       ${s.fault ? '<br><span class="warn-text">⚠ Ошибка: загрузка при останове</span>' : ''}
       <br><small>Последнее вкл.: ${lastStart}</small>
+      <br><small>Последний останов: ${lastStop}</small>
+      ${durLine}
     </div>`;
   });
 }

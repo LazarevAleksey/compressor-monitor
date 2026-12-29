@@ -52,11 +52,12 @@ def current():
         conn.close()
         return jsonify({'ts': 0, 'states': [], 'stale': True, 'comm_lost': False, 'last_poll': 0})
     state = row['state']
-    age = int(time.time()) - row['ts']
+    now = int(time.time())
+    age = now - row['ts']
     comm_lost = (state == -1)
 
-    # последнее включение (start) для каждого компрессора
     last_starts = {c: None for c in range(1, 9)}
+    last_stops = {c: None for c in range(1, 9)}
     for c in range(1, 9):
         r = conn.execute(
             "SELECT MAX(ts) AS ts FROM comp_events WHERE comp=? AND event='start'",
@@ -64,6 +65,12 @@ def current():
         ).fetchone()
         if r and r['ts']:
             last_starts[c] = r['ts']
+        r2 = conn.execute(
+            "SELECT MAX(ts) AS ts FROM comp_events WHERE comp=? AND event='stop'",
+            (c,)
+        ).fetchone()
+        if r2 and r2['ts']:
+            last_stops[c] = r2['ts']
     conn.close()
 
     last_poll = 0
@@ -72,7 +79,7 @@ def current():
             last_poll = int(f.read().strip())
     except Exception:
         pass
-    poll_age = int(time.time()) - last_poll if last_poll else None
+    poll_age = now - last_poll if last_poll else None
 
     if comm_lost:
         states = []
@@ -81,10 +88,17 @@ def current():
         for i in range(8):
             run = _run(state, i)
             loaded = _load(state, i)
+            ls = last_starts[i + 1]
+            lstop = last_stops[i + 1]
+            run_sec = (now - ls) if (run == 1 and ls) else None
+            stop_sec = (now - lstop) if (run == 0 and lstop) else None
             states.append({
                 'id': i + 1, 'run': run, 'loaded': loaded,
                 'fault': (run == 0 and loaded == 1),
-                'last_start': last_starts[i + 1]
+                'last_start': ls,
+                'last_stop': lstop,
+                'run_sec': run_sec,
+                'stop_sec': stop_sec
             })
 
     return jsonify({

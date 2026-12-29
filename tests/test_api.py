@@ -101,13 +101,7 @@ def test_api_events_start_end(client_with_data):
     items = d['items']
     ts_list = sorted(e['ts'] for e in items)
     assert ts_list == [1000, 2000]
-# def test_api_events_start_end(client_with_data):
-    # r = client_with_data.get('/api/events?start=1000&end=2000')
-    # assert r.status_code == 200
-    # d = r.get_json()
-    # события с ts 1000 и 2000 (start, stop)
-    # ts_list = sorted(e['ts'] for e in d)
-    # assert ts_list == [1000, 2000]
+
 
 def test_api_events_filter_comp_and_type(client_with_data):
     r = client_with_data.get('/api/events?start=0&end=4000&comp=1&type=start')
@@ -115,13 +109,7 @@ def test_api_events_filter_comp_and_type(client_with_data):
     items = d['items']
     assert all(e['comp'] == 1 and e['event'] == 'start' for e in items)
     assert len(items) == 2
-    
-# def test_api_events_filter_comp_and_type(client_with_data):
-    # r = client_with_data.get('/api/events?start=0&end=4000&comp=1&type=start')
-    # d = r.get_json()
-    # assert all(e['comp'] == 1 and e['event'] == 'start' for e in d)
-    # assert len(d) == 2
-    
+       
     
 def test_api_timeline_comm_lost_skipped(client_with_data):
     # добавить state=-1 в середину
@@ -158,8 +146,6 @@ def test_api_summary_load_factor(client_with_data):
     
     assert it1['load_factor'] == 0.0
 
-    # отдельный тест: load только
-    # (можно добавить данные с state = 1<<8 на весь период)
     
 def test_api_current_last_start(client_with_data):
     r = client_with_data.get('/api/current')
@@ -187,3 +173,15 @@ def test_api_summary_starts(client_with_data):
     d = r.get_json()
     comp1 = d['items'][0]
     assert comp1['starts'] == 2  # start в 1000 и 3000
+    
+    
+def test_api_current_run_stop_sec(client_with_data):
+    r = client_with_data.get('/api/current')
+    d = r.get_json()
+    comp1 = d['states'][0]
+    # фикстура: state=3000 (run=1, load=1), start@3000, stop@2000
+    assert comp1['last_start'] == 3000
+    assert comp1['last_stop'] == 2000
+    assert comp1['run_sec'] is not None
+    assert comp1['run_sec'] > 0
+    assert comp1['stop_sec'] is None  # run=1
