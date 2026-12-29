@@ -41,6 +41,9 @@ select, button { padding: 4px 8px; font-size: 14px; }
 .events table { border-collapse: collapse; width: 100%; font-size: 13px; }
 .events th, .events td { border: 1px solid #ddd; padding: 4px 8px; text-align: left; }
 .events th { background: #f5f5f5; }
+
+.pager { margin-top: 8px; display: flex; gap: 12px; align-items: center; }
+.pager button { padding: 4px 10px; font-size: 13px; }
 </style>
 </head>
 <body>
@@ -86,6 +89,7 @@ select, button { padding: 4px 8px; font-size: 14px; }
         <th>Выключен</th>
         <th>Ошибка</th>
 		<th>Коэффициент загрузки</th>
+		<th>Пуски</th>
       </tr>
     </thead>
     <tbody id="sum_tb"></tbody>
@@ -117,6 +121,11 @@ select, button { padding: 4px 8px; font-size: 14px; }
     <thead><tr><th>Время</th><th>Компр.</th><th>Событие</th></tr></thead>
     <tbody id="tb"></tbody>
   </table>
+  <div class="pager">
+    <button onclick="eventsPage(-1)">← Назад</button>
+    <span id="page_info">Стр. 1</span>
+    <button onclick="eventsPage(1)">Вперёд →</button>
+  </div>
 </div>
 
 <div class="tooltip" id="tip"></div>
@@ -219,26 +228,40 @@ async function loadTimeline() {
                     <span>${new Date(d.end*1000).toLocaleString()}</span>`;
 }
 
-async function loadEvents() {
+let eventsCurrentPage = 1;
+let eventsTotalPages = 1;
+
+async function loadEvents(page) {
+  if (page === undefined) page = eventsCurrentPage;
+  eventsCurrentPage = page;
   const comp = document.getElementById('comp').value;
   const etype = document.getElementById('etype').value;
   const rng = getPeriodRange();
-  if (!rng) { return; }
-  const r = await fetch(`/api/events?comp=${comp}&type=${etype}&start=${rng.start}&end=${rng.end}`);
+  if (!rng) return;
+  const r = await fetch(`/api/events?comp=${comp}&type=${etype}&start=${rng.start}&end=${rng.end}&page=${page}&page_size=50`);
   const d = await r.json();
+  eventsTotalPages = d.pages || 1;
   const tb = document.getElementById('tb');
   tb.innerHTML = '';
-  if (d.length === 0) {
+  if (!d.items || d.items.length === 0) {
     tb.innerHTML = '<tr><td colspan="3">Нет событий</td></tr>';
-    return;
+  } else {
+    d.items.forEach(e => {
+      tb.innerHTML += `<tr>
+        <td>${new Date(e.ts*1000).toLocaleString()}</td>
+        <td>№${e.comp}</td>
+        <td>${EVENT_NAME[e.event] || e.event}</td>
+      </tr>`;
+    });
   }
-  d.forEach(e => {
-    tb.innerHTML += `<tr>
-      <td>${new Date(e.ts*1000).toLocaleString()}</td>
-      <td>№${e.comp}</td>
-      <td>${EVENT_NAME[e.event] || e.event}</td>
-    </tr>`;
-  });
+  document.getElementById('page_info').textContent =
+    `Стр. ${d.page} из ${d.pages} (всего ${d.total})`;
+}
+
+function eventsPage(delta) {
+  const next = eventsCurrentPage + delta;
+  if (next < 1 || next > eventsTotalPages) return;
+  loadEvents(next);
 }
 
 function fmtDur(sec) {
@@ -268,11 +291,17 @@ async function loadSummary() {
       <td>${fmtDur(it.off)}</td>
       <td>${fmtDur(it.fault)}</td>
 	  <td>${it.load_factor.toFixed(1)}%</td>
+	  <td>${it.starts}</td>
     </tr>`;
   });
 }
 
-function loadAll() { loadTimeline(); loadEvents(); loadSummary(); }
+function loadAll() {
+  eventsCurrentPage = 1;
+  loadTimeline();
+  loadEvents(1);
+  loadSummary();
+}
 loadAll();
 </script>
 </body>

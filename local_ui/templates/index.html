@@ -66,11 +66,15 @@ async function load() {
     return;
   }
   d.states.forEach(s => {
+    const lastStart = s.last_start
+      ? new Date(s.last_start * 1000).toLocaleString()
+      : '—';
     c.innerHTML += `<div class="card">
       <b>Компрессор №${s.id}</b><br>
       <span class="ind ${s.run ? 'on' : 'off'}"></span>Работа<br>
       <span class="ind ${s.loaded ? (s.fault ? 'fault' : 'on') : 'off'}"></span>Загружен
       ${s.fault ? '<br><span class="warn-text">⚠ Ошибка: загрузка при останове</span>' : ''}
+      <br><small>Последнее вкл.: ${lastStart}</small>
     </div>`;
   });
 }

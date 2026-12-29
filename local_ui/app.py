@@ -48,12 +48,23 @@ def index():
 def current():
     conn = get_db()
     row = conn.execute("SELECT ts, state FROM events ORDER BY ts DESC LIMIT 1").fetchone()
-    conn.close()
     if not row:
+        conn.close()
         return jsonify({'ts': 0, 'states': [], 'stale': True, 'comm_lost': False, 'last_poll': 0})
     state = row['state']
     age = int(time.time()) - row['ts']
     comm_lost = (state == -1)
+
+    # последнее включение (start) для каждого компрессора
+    last_starts = {c: None for c in range(1, 9)}
+    for c in range(1, 9):
+        r = conn.execute(
+            "SELECT MAX(ts) AS ts FROM comp_events WHERE comp=? AND event='start'",
+            (c,)
+        ).fetchone()
+        if r and r['ts']:
+            last_starts[c] = r['ts']
+    conn.close()
 
     last_poll = 0
     try:
@@ -72,9 +83,10 @@ def current():
             loaded = _load(state, i)
             states.append({
                 'id': i + 1, 'run': run, 'loaded': loaded,
-                'fault': (run == 0 and loaded == 1)
+                'fault': (run == 0 and loaded == 1),
+                'last_start': last_starts[i + 1]
             })
-        
+
     return jsonify({
         'ts': row['ts'],
         'age_sec': age,
@@ -163,6 +175,9 @@ def api_timeline():
 def api_events():
     comp = request.args.get('comp', 'all')
     etype = request.args.get('type', 'all')
+    page = max(int(request.args.get('page', 1)), 1)
+    page_size = min(max(int(request.args.get('page_size', 50)), 1), 200)
+
     start = request.args.get('start', type=int)
     end = request.args.get('end', type=int)
     if start is not None and end is not None:
@@ -172,20 +187,31 @@ def api_events():
         since = int(time.time()) - days * 86400
         until = int(time.time()) + 86400
 
-    q = "SELECT ts, comp, event FROM comp_events WHERE ts >= ? AND ts <= ?"
+    base = "FROM comp_events WHERE ts >= ? AND ts <= ?"
     params = [since, until]
     if comp != 'all':
-        q += " AND comp = ?"
+        base += " AND comp = ?"
         params.append(int(comp))
     if etype != 'all':
-        q += " AND event = ?"
+        base += " AND event = ?"
         params.append(etype)
-    q += " ORDER BY ts DESC LIMIT 1000"
 
     conn = get_db()
-    rows = conn.execute(q, params).fetchall()
+    total = conn.execute(f"SELECT COUNT(*) {base}", params).fetchone()[0]
+    rows = conn.execute(
+        f"SELECT ts, comp, event {base} ORDER BY ts DESC LIMIT ? OFFSET ?",
+        params + [page_size, (page - 1) * page_size]
+    ).fetchall()
     conn.close()
-    return jsonify([{'ts': r['ts'], 'comp': r['comp'], 'event': r['event']} for r in rows])
+
+    pages = (total + page_size - 1) // page_size if total > 0 else 1
+    return jsonify({
+        'items': [{'ts': r['ts'], 'comp': r['comp'], 'event': r['event']} for r in rows],
+        'total': total,
+        'page': page,
+        'page_size': page_size,
+        'pages': pages
+    })
 
 
 @app.route('/api/state')
@@ -224,6 +250,14 @@ def api_summary():
         "SELECT ts, state FROM events WHERE ts >= ? AND ts <= ? ORDER BY ts ASC",
         (since, until)
     ).fetchall()
+    # количество start за период по каждому компрессору
+    starts_map = {}
+    for c in range(1, 9):
+        cnt = conn.execute(
+            "SELECT COUNT(*) FROM comp_events WHERE comp=? AND event='start' AND ts >= ? AND ts <= ?",
+            (c, since, until)
+        ).fetchone()[0]
+        starts_map[c] = cnt
     conn.close()
     if not rows:
         return jsonify({'period_sec': 0, 'items': []})
@@ -259,7 +293,7 @@ def api_summary():
 
         working = acc['run'] + acc['load']
         load_factor = round(acc['load'] / working * 100, 1) if working > 0 else 0.0
-        items.append({'comp': c + 1, **acc, 'load_factor': load_factor})
+        items.append({'comp': c + 1, **acc, 'load_factor': load_factor, 'starts': starts_map[c + 1]})
 
     return jsonify({
         'period_sec': period,
