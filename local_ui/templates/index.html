@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head><meta charset="utf-8"><title>Текущее состояние</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 body { font-family: sans-serif; margin: 20px; }
 .cards { display: flex; flex-wrap: wrap; gap: 12px; }
@@ -15,6 +16,28 @@ body { font-family: sans-serif; margin: 20px; }
 .refresh-btn:disabled { opacity: 0.6; cursor: wait; }
 .fault { background: #e67e22; }
 .warn-text { color: #e67e22; font-weight: bold; font-size: 13px; }
+
+/* --- Мобильная адаптация --- */
+@media (max-width: 600px) {
+  body { margin: 10px; font-size: 14px; }
+  h1 { font-size: 20px; margin: 0 0 10px; }
+  .cards { gap: 8px; }
+  .card {
+    width: calc(50% - 4px);
+    padding: 8px;
+    font-size: 13px;
+    box-sizing: border-box;
+  }
+  .card b { font-size: 14px; }
+  .refresh-btn {
+    width: 100%;
+    padding: 10px;
+    font-size: 16px;
+    margin-top: 6px;
+  }
+  .banner { font-size: 14px; padding: 8px 10px; }
+  small { font-size: 11px; }
+}
 </style>
 </head>
 <body>
